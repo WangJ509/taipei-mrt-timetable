@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Taipei MRT Next Train</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Simple spinner animation */
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border-left-color: #09f;
+            animation: spin 1s ease infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white antialiased">
+
+    <div id="app" class="container mx-auto p-4 md:p-8 max-w-2xl">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-white mb-2">Taipei MRT</h1>
+            <p class="text-lg text-gray-400">Next Train Times</p>
+        </header>
+
+        <main id="main-content">
+            <!-- Loading State -->
+            <div id="loading" class="text-center p-8 bg-gray-800 rounded-lg shadow-lg">
+                <div class="spinner mx-auto mb-4"></div>
+                <p class="text-gray-300 text-lg">Getting your location to find the nearest station...</p>
+                <p class="text-sm text-gray-500 mt-2">Please allow location access when prompted.</p>
+            </div>
+
+            <!-- Error State -->
+            <div id="error" class="hidden text-center p-8 bg-red-900/50 border border-red-700 rounded-lg shadow-lg">
+                <p id="error-message" class="text-red-300 text-lg">Could not retrieve location. Please enable location services in your browser and refresh the page.</p>
+            </div>
+            
+            <!-- Results State -->
+            <div id="results" class="hidden">
+                <div class="bg-gray-800 p-6 rounded-lg shadow-lg mb-6 text-center">
+                    <h2 class="text-sm uppercase text-gray-400 tracking-wider">Nearest Station</h2>
+                    <p id="station-name" class="text-3xl font-bold text-cyan-400"></p>
+                    <p id="station-distance" class="text-gray-500"></p>
+                </div>
+
+                <!-- Timetable is now displayed first -->
+                <div id="timetable-container" class="space-y-6">
+                    <!-- Timetables will be injected here -->
+                </div>
+
+                <!-- Controls are now below the timetable -->
+                <div class="bg-gray-800 p-4 rounded-lg shadow-lg mt-8">
+                    <label for="station-select" class="block text-sm font-medium text-gray-400 mb-2">Or Select a Station</label>
+                    <select id="station-select" class="w-full bg-gray-700 border border-gray-600 text-white rounded-md p-2 focus:ring-cyan-500 focus:border-cyan-500">
+                        <!-- Options will be populated by JS -->
+                    </select>
+                </div>
+
+                <div class="bg-gray-800 p-4 rounded-lg shadow-lg mt-6">
+                    <div class="flex flex-col sm:flex-row gap-4 items-center">
+                        <div class="flex-1 w-full">
+                            <label for="day-select" class="block text-sm font-medium text-gray-400 mb-1">Service Day</label>
+                            <select id="day-select" class="w-full bg-gray-700 border border-gray-600 text-white rounded-md p-2 focus:ring-cyan-500 focus:border-cyan-500">
+                                <option value="Monday">Monday</option>
+                                <option value="Tuesday">Tuesday</option>
+                                <option value="Wednesday">Wednesday</option>
+                                <option value="Thursday">Thursday</option>
+                                <option value="Friday">Friday</option>
+                                <option value="Saturday">Saturday</option>
+                                <option value="Sunday">Sunday</option>
+                            </select>
+                        </div>
+                        <div class="flex-1 w-full">
+                            <label for="time-select" class="block text-sm font-medium text-gray-400 mb-1">Time</label>
+                            <input type="time" id="time-select" class="w-full bg-gray-700 border border-gray-600 text-white rounded-md p-2 focus:ring-cyan-500 focus:border-cyan-500" style="color-scheme: dark;">
+                        </div>
+                        <div class="w-full sm:w-auto pt-5">
+                             <button id="refresh-btn" class="w-full bg-cyan-600 hover:bg-cyan-700 text-white font-bold py-2 px-4 rounded-md transition duration-300">
+                                View Times
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+        
+        <footer class="text-center mt-12 text-gray-600 text-sm">
+            <p>Data sourced from TDX platform. Not for real-time critical use.</p>
+        </footer>
+    </div>
+
+    <script type="module">
+        // --- DOM ELEMENTS ---
+        const loadingEl = document.getElementById('loading');
+        const errorEl = document.getElementById('error');
+        const errorMessageEl = document.getElementById('error-message');
+        const resultsEl = document.getElementById('results');
+        const stationNameEl = document.getElementById('station-name');
+        const stationDistanceEl = document.getElementById('station-distance');
+        const timetableContainerEl = document.getElementById('timetable-container');
+        const daySelectEl = document.getElementById('day-select');
+        const timeSelectEl = document.getElementById('time-select');
+        const refreshBtnEl = document.getElementById('refresh-btn');
+        const stationSelectEl = document.getElementById('station-select');
+
+        // --- APP STATE ---
+        let appState = {
+            stationInfo: [],
+            timeTable: [],
+        };
+
+        // --- CORE LOGIC ---
+
+        /**
+         * Fetches station and timetable data from JSON files.
+         * @returns {Promise<object>} A promise that resolves with stationInfo and timeTable.
+         */
+        async function loadMRTData() {
+            const [stationResponse, timeResponse] = await Promise.all([
+                fetch('./station_info.json'),
+                fetch('./time_table.json')
+            ]);
+
+            if (!stationResponse.ok || !timeResponse.ok) {
+                throw new Error('Failed to load MRT data files. Ensure station_info.json and time_table.json are in the same directory.');
+            }
+
+            const stationInfo = await stationResponse.json();
+            const timeTable = await timeResponse.json();
+            return { stationInfo, timeTable };
+        }
+
+        /**
+         * Gets the user's current geographical location with a timeout.
+         * @returns {Promise<object>} A promise that resolves with { lat, lon }.
+         */
+        function getUserLocation() {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error("Geolocation is not supported by your browser."));
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                    position => resolve({ lat: position.coords.latitude, lon: position.coords.longitude }),
+                    error => {
+                        let message = "Could not retrieve location. ";
+                        switch (error.code) {
+                            case error.PERMISSION_DENIED:
+                                message += "You denied the request for Geolocation.";
+                                break;
+                            case error.POSITION_UNAVAILABLE:
+                                message += "Location information is unavailable.";
+                                break;
+                            case error.TIMEOUT:
+                                message += "The request to get user location timed out.";
+                                break;
+                            case error.UNKNOWN_ERROR:
+                                message += "An unknown error occurred.";
+                                break;
+                        }
+                        reject(new Error(message));
+                    },
+                    { timeout: 10000 } // Set a 10-second timeout
+                );
+            });
+        }
+        
+        /**
+         * Calculates the distance between two geographical points using the Haversine formula.
+         * @param {object} p1 - First point { lat, lon }.
+         * @param {object} p2 - Second point { lat, lon }.
+         * @returns {number} The distance in kilometers.
+         */
+        function haversineDistance(p1, p2) {
+            const R = 6371; // Radius of the Earth in km
+            const dLat = (p2.lat - p1.lat) * Math.PI / 180;
+            const dLon = (p2.lon - p1.lon) * Math.PI / 180;
+            const a =
+                0.5 - Math.cos(dLat) / 2 +
+                Math.cos(p1.lat * Math.PI / 180) * Math.cos(p2.lat * Math.PI / 180) *
+                (1 - Math.cos(dLon)) / 2;
+            return R * 2 * Math.asin(Math.sqrt(a));
+        }
+
+        /**
+         * Finds the nearest station to the user's location.
+         * @param {object} userLocation - The user's location { lat, lon }.
+         * @param {Array} stations - The list of all stations.
+         * @returns {object} The nearest station object, with an added 'distance' property.
+         */
+        function findNearestStation(userLocation, stations) {
+            let closestStation = null;
+            let minDistance = Infinity;
+
+            for (const station of stations) {
+                const stationLoc = {
+                    lat: station.StationPosition.PositionLat,
+                    lon: station.StationPosition.PositionLon
+                };
+                const distance = haversineDistance(userLocation, stationLoc);
+
+                if (distance < minDistance) {
+                    minDistance = distance;
+                    closestStation = station;
+                }
+            }
+
+            return { ...closestStation, distance: minDistance };
+        }
+        
+        /**
+         * Returns color and info for a given MRT line ID.
+         * @param {string} lineID - The MRT line ID (e.g., 'BL', 'R').
+         * @returns {object} Object with line details.
+         */
+        function getLineInfo(lineID) {
+            const lines = {
+                "BR": { id: "BR", name: "文湖線", color: "#C48C31" },
+                "R": { id: "R", name: "淡水信義線", color: "#E3002C" },
+                "G": { id: "G", name: "松山新店線", color: "#008659" },
+                "O": { id: "O", name: "中和新蘆線", color: "#F8B61C" },
+                "BL": { id: "BL", name: "板南線", color: "#0070BD" },
+                "Y": { id: "Y", name: "環狀線", color: "#FFDB00" }
+            };
+            return lines[lineID] || { id: lineID, name: "Unknown Line", color: "#6B7280" }; // Default
+        }
+        
+        /**
+         * Normalizes a time string for comparison across midnight.
+         * Treats times like 00:xx, 01:xx as the next day (24:xx, 25:xx).
+         * @param {string} time - The time in 'HH:MM' format.
+         * @returns {string} The normalized time string for comparison.
+         */
+        function normalizeTime(time) {
+            const [hour, minute] = time.split(':');
+            // Assuming the operational day ends around 4 AM
+            if (parseInt(hour, 10) < 4) {
+                return `${parseInt(hour, 10) + 24}:${minute}`;
+            }
+            return time;
+        }
+        
+        /**
+         * Populates the station selector dropdown, grouped by line and sorted by station ID.
+         * @param {Array} stations - The list of all station info objects.
+         */
+        function populateStationSelector(stations) {
+            const stationsByLine = {};
+
+            // 1. Group stations by line
+            for (const station of stations) {
+                const lineID = station.StationID.replace(/[0-9]/g, '');
+                const lineInfo = getLineInfo(lineID);
+                const lineKey = `${lineInfo.name} (${lineInfo.id})`;
+
+                if (!stationsByLine[lineKey]) {
+                    stationsByLine[lineKey] = [];
+                }
+                // Avoid duplicates for transfer stations
+                if (!stationsByLine[lineKey].some(s => s.StationID === station.StationID)) {
+                    stationsByLine[lineKey].push(station);
+                }
+            }
+
+            // 2. Sort stations within each line group by StationID
+            for (const lineKey in stationsByLine) {
+                stationsByLine[lineKey].sort((a, b) => a.StationID.localeCompare(b.StationID));
+            }
+
+            stationSelectEl.innerHTML = ''; // Clear previous options
+
+            // 3. Define the official order of MRT lines for sorting the groups
+            const lineOrder = ["BR", "R", "G", "O", "BL", "Y"];
+            const sortedLineKeys = Object.keys(stationsByLine).sort((a, b) => {
+                const lineA_ID = a.match(/\(([^)]+)\)/)[1];
+                const lineB_ID = b.match(/\(([^)]+)\)/)[1];
+                const indexA = lineOrder.indexOf(lineA_ID);
+                const indexB = lineOrder.indexOf(lineB_ID);
+                return indexA - indexB;
+            });
+
+            // 4. Create <optgroup> and <option> elements
+            for (const lineKey of sortedLineKeys) {
+                const optgroup = document.createElement('optgroup');
+                optgroup.label = lineKey;
+
+                for (const station of stationsByLine[lineKey]) {
+                    const option = document.createElement('option');
+                    option.value = station.StationName.Zh_tw; 
+                    option.textContent = `${station.StationID} ${station.StationName.Zh_tw} / ${station.StationName.En}`;
+                    optgroup.appendChild(option);
+                }
+                stationSelectEl.appendChild(optgroup);
+            }
+        }
+
+
+        /**
+         * Determines the current day of the week.
+         * @returns {string} The English name of the day (e.g., 'Monday').
+         */
+        function getCurrentDayName() {
+            const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+            const now = new Date();
+            return days[now.getDay()];
+        }
+
+        /**
+         * Renders the upcoming train times for the station based on selected inputs.
+         * @param {string[]} stationIDs - An array of station IDs for the same physical station.
+         * @param {Array} allTimetables - The complete timetable data.
+         * @param {string} selectedDay - The selected day of the week (e.g., 'Monday').
+         * @param {string} currentTime - The selected time in 'HH:MM' format.
+         */
+        function renderTimetable(stationIDs, allTimetables, selectedDay, currentTime) {
+            const relevantTimetables = allTimetables.filter(tt => 
+                stationIDs.includes(tt.StationID) && tt.ServiceDay[selectedDay]
+            );
+            
+            // De-duplicate the timetables based on Line and Destination
+            const uniqueTimetables = [];
+            const seenRoutes = new Set();
+            for (const timetable of relevantTimetables) {
+                const routeKey = `${timetable.LineID}-${timetable.DestinationStaionID}`;
+                if (!seenRoutes.has(routeKey)) {
+                    uniqueTimetables.push(timetable);
+                    seenRoutes.add(routeKey);
+                }
+            }
+            
+            timetableContainerEl.innerHTML = ''; // Clear previous results
+
+            if (uniqueTimetables.length === 0) {
+                 timetableContainerEl.innerHTML = `<div class="bg-gray-800 p-6 rounded-lg text-center"><p class="text-gray-400">No timetable data found for this station on ${selectedDay}.</p></div>`;
+                 return;
+            }
+
+            for (const timetable of uniqueTimetables) {
+                const normalizedCurrentTime = normalizeTime(currentTime);
+                
+                const startIndex = timetable.Timetables.findIndex(
+                    t => normalizeTime(t.ArrivalTime) >= normalizedCurrentTime
+                );
+
+                let upcomingTimes = [];
+                if (startIndex !== -1) {
+                    // Get the next 5 trains from the found starting point, respecting the original order.
+                    upcomingTimes = timetable.Timetables
+                        .slice(startIndex, startIndex + 5)
+                        .map(t => t.ArrivalTime);
+                }
+
+                if (upcomingTimes.length > 0) {
+                    const lineInfo = getLineInfo(timetable.LineID);
+
+                    const card = document.createElement('div');
+                    card.className = 'bg-gray-800 p-6 rounded-lg shadow-lg';
+
+                    card.innerHTML = `
+                        <div class="flex items-center mb-4">
+                            <div class="w-12 h-8 rounded flex items-center justify-center mr-4" style="background-color: ${lineInfo.color};">
+                                <span class="text-white font-bold text-sm">${lineInfo.id}</span>
+                            </div>
+                            <div>
+                                <p class="text-gray-400 text-sm">往 / Towards</p>
+                                <h3 class="text-xl font-bold text-white">${timetable.DestinationStationName.Zh_tw}</h3>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-3 sm:grid-cols-5 gap-2 text-center">
+                            ${upcomingTimes.map(time => `
+                                <div class="bg-gray-700 p-2 rounded">
+                                    <p class="text-lg font-mono text-cyan-400">${time}</p>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `;
+                    timetableContainerEl.appendChild(card);
+                }
+            }
+
+            if (timetableContainerEl.children.length === 0) {
+                 timetableContainerEl.innerHTML = `<div class="bg-gray-800 p-6 rounded-lg text-center"><p class="text-gray-400">No more upcoming trains for ${selectedDay} after ${currentTime}.</p></div>`;
+            }
+        }
+        
+        /**
+         * Sets the default values for the time and day selectors.
+         */
+        function initializeSelectors() {
+            const now = new Date();
+            const hours = now.getHours().toString().padStart(2, '0');
+            const minutes = now.getMinutes().toString().padStart(2, '0');
+            
+            daySelectEl.value = getCurrentDayName();
+            timeSelectEl.value = `${hours}:${minutes}`;
+        }
+
+        /**
+         * Handles the refresh action, getting values from inputs and re-rendering the timetable.
+         */
+        function handleRefresh() {
+            const selectedStationName = stationSelectEl.value;
+            const selectedDay = daySelectEl.value;
+            const selectedTime = timeSelectEl.value;
+
+            if (!selectedStationName || !selectedTime) {
+                timetableContainerEl.innerHTML = `<div class="bg-gray-800 p-6 rounded-lg text-center"><p class="text-gray-400">Please select a station and a valid time.</p></div>`;
+                return;
+            }
+            
+            // Find all station IDs for the selected station name
+            const stationIDs = appState.stationInfo
+                .filter(s => s.StationName.Zh_tw === selectedStationName)
+                .map(s => s.StationID);
+
+            renderTimetable(stationIDs, appState.timeTable, selectedDay, selectedTime);
+        }
+
+        /**
+         * Main function to initialize the application.
+         */
+        async function main() {
+            try {
+                const { stationInfo, timeTable } = await loadMRTData();
+                appState.timeTable = timeTable; 
+
+                // Create a set of station IDs that have timetable data
+                const stationIDsWithTimetable = new Set(timeTable.map(tt => tt.StationID));
+
+                // Filter the stationInfo list to only include stations with timetable data
+                const filteredStationInfo = stationInfo.filter(station =>
+                    stationIDsWithTimetable.has(station.StationID)
+                );
+
+                if (filteredStationInfo.length === 0) {
+                    throw new Error("Could not find any stations with available timetable data.");
+                }
+                
+                appState.stationInfo = filteredStationInfo;
+                
+                // Use the filtered list for UI population and geo-finding
+                populateStationSelector(filteredStationInfo);
+                initializeSelectors(); 
+
+                // Add event listeners after everything is populated
+                refreshBtnEl.addEventListener('click', handleRefresh);
+                stationSelectEl.addEventListener('change', () => {
+                    const selectedStation = appState.stationInfo.find(s => s.StationName.Zh_tw === stationSelectEl.value);
+                    if (selectedStation) {
+                        stationNameEl.textContent = `${selectedStation.StationName.Zh_tw} / ${selectedStation.StationName.En}`;
+                        stationDistanceEl.textContent = `Manually Selected`;
+                    }
+                    handleRefresh();
+                });
+
+                try {
+                    // This inner try/catch handles geolocation specifically
+                    const userLocation = await getUserLocation();
+                    const nearestStation = findNearestStation(userLocation, filteredStationInfo);
+                    const stationName = nearestStation.StationName.Zh_tw;
+                    
+                    stationNameEl.textContent = `${stationName} / ${nearestStation.StationName.En}`;
+                    stationDistanceEl.textContent = `~${nearestStation.distance.toFixed(2)} km away`;
+                    stationSelectEl.value = stationName;
+
+                } catch (geoError) {
+                    console.warn("Geolocation failed, using default station:", geoError);
+                    
+                    const defaultStation = filteredStationInfo[0];
+                    const defaultStationName = defaultStation.StationName.Zh_tw;
+                    
+                    stationNameEl.textContent = `${defaultStationName} / ${defaultStation.StationName.En}`;
+                    stationDistanceEl.textContent = `Location not available. Showing default station.`;
+                    stationSelectEl.value = defaultStationName;
+                }
+
+                // Initial render
+                handleRefresh(); 
+                
+                loadingEl.classList.add('hidden');
+                resultsEl.classList.remove('hidden');
+
+            } catch (error) { 
+                console.error("Critical Error:", error);
+                errorMessageEl.textContent = error.message || "A critical error occurred. Please refresh the page.";
+                loadingEl.classList.add('hidden');
+                errorEl.classList.remove('hidden');
+            }
+        }
+
+        // --- INITIALIZATION ---
+        main();
+    </script>
+
+</body>
+</html>
